@@ -9,7 +9,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { base } from 'viem/chains'
 import {
   BASE, actions, delegationCode, direct, inspectVault, nftAbi, ownerApprovedSignature, poidhAbi, safeAbi,
-  sendVaultCreation, vaultExec, gasReserve,
+  sendVaultCreation, vaultExec, gasReserve, lockAndRefund,
 } from '../src/lib/vault.js'
 
 const RPC = process.env.RPC ?? 'http://127.0.0.1:8545'
@@ -68,7 +68,7 @@ async function makeVaultBounty({ open, title, amount }) {
   const kW = createWalletClient({ chain, transport, account: k })
   const reserve = await gasReserve(pub)
   await safeExec({ to: k.address, value: amount + reserve })
-  const hash = await sendVaultCreation({ walletClient: kW, publicClient: pub, owner: userSafe, open, title, description: 'fork e2e', amount })
+  const hash = await sendVaultCreation({ walletClient: kW, publicClient: pub, owner: userSafe, open, title, description: 'fork e2e', amount, gas: 700000n }) // Hardhat can't estimate 7702 txs; Base RPC does (416,919 gas)
   const rc = await pub.waitForTransactionReceipt({ hash })
   assert.equal(rc.status, 'success')
   const ev = parseEventLogs({ abi: poidhAbi, logs: rc.logs, eventName: 'BountyCreated' })[0]
@@ -130,5 +130,26 @@ await safeExec(direct.resolveVote(open.bountyId))
 await safeExec(vaultExec({ vault: open.vault, owner: userSafe, calls: actions.collectNft({ claimId: claim2, vault: open.vault, owner: userSafe }) }))
 assert.equal(getAddress(await pub.readContract({ address: BASE.poidhNft, abi: nftAbi, functionName: 'ownerOf', args: [claim2] })), getAddress(userSafe))
 ok('vote resolved; NFT collected into Safe')
+
+// 8. A failed post (forced out of gas) leaves K delegated but not set up. Recovery locks it to the Safe and refunds.
+{
+  const k = privateKeyToAccount(generatePrivateKey())
+  const kW = createWalletClient({ chain, transport, account: k })
+  await safeExec({ to: k.address, value: parseEther('0.001') + (await gasReserve(pub)) })
+  // Hardhat mines the reverted tx and also throws from eth_sendRawTransaction, so check the chain, not the call.
+  const nonceBefore = await pub.getTransactionCount({ address: k.address })
+  await sendVaultCreation({ walletClient: kW, publicClient: pub, owner: userSafe, open: false, title: 'oog', description: 'x', amount: parseEther('0.001'), gas: 200000n })
+    .then((hash) => pub.waitForTransactionReceipt({ hash })).then((rc) => assert.equal(rc.status, 'reverted')).catch(() => {})
+  assert.ok((await pub.getTransactionCount({ address: k.address })) > nonceBefore, 'failed post was mined')
+  assert.equal((await pub.getBalance({ address: k.address })) >= parseEther('0.001'), true)
+  assert.equal((await pub.getCode({ address: k.address })).toLowerCase(), delegationCode(BASE.safeL2))
+  const before = await pub.getBalance({ address: userSafe })
+  await pub.waitForTransactionReceipt({ hash: await lockAndRefund({ walletClient: kW, publicClient: pub, owner: userSafe, refund: parseEther('0.001'), gas: 400000n }) })
+  assert.equal((await pub.getBalance({ address: userSafe })) - before, parseEther('0.001'))
+  const v = await inspectVault(pub, k.address, userSafe)
+  assert.ok(v.ownedBy)
+  await assert.rejects(strangerW.writeContract({ address: k.address, abi: safeAbi, functionName: 'setup', args: [[stranger.address], 1n, zeroAddress, '0x', zeroAddress, zeroAddress, 0n, zeroAddress] }))
+  ok('failed post: delegation stays, recovery locks vault to Safe and refunds; stranger setup blocked')
+}
 
 console.log(`\n${results.length} checks passed on a Base fork at block ${await pub.getBlockNumber()}`)

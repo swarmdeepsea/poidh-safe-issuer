@@ -4,7 +4,7 @@ import { createPublicClient, createWalletClient, encodeFunctionData, formatEther
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { base } from 'viem/chains'
 import {
-  BASE, actions, direct, frontendId, gasReserve, inspectVault, nftAbi, onchainId, poidhAbi, sendVaultCreation, vaultExec,
+  BASE, actions, delegationCode, direct, frontendId, gasReserve, inspectVault, lockAndRefund, nftAbi, onchainId, poidhAbi, sendVaultCreation, vaultExec,
 } from './lib/vault.js'
 import { loadDraft, parseDraftUrl } from './lib/draft.js'
 
@@ -94,7 +94,7 @@ document.querySelector('#app').innerHTML = `
         <li>This page, for the few seconds the vault key exists. If you close the tab before step 2, the key waits in this browser's storage so you can resume or send the ETH back.</li>
         <li>The draft text: it is checked against its IPFS hash before you fund anything.</li>
       </ul>
-      <p class="proof">Verified on a Base mainnet fork: 11 checks covering create, accept, NFT collection, cancel and refund, open-bounty voting, and three attacks that fail. See <a href="${REPO}#proof" target="_blank" rel="noopener">the proof in the repo</a>.</p>
+      <p class="proof">Verified on a Base mainnet fork: 12 checks covering create, accept, NFT collection, cancel and refund, open-bounty voting, recovery from a failed post, and three attacks that fail. See <a href="${REPO}#proof" target="_blank" rel="noopener">the proof in the repo</a>.</p>
     </section>
   </main>
 
@@ -133,11 +133,11 @@ async function onDraft(input) {
     say('Loading draft and checking it against its IPFS hash…')
     state.cid = parseDraftUrl(input)
     const { draft, verified, gateway, problems } = await loadDraft(state.cid)
-    state.draft = draft; state.verified = verified; state.gateway = gateway
+    state.draft = draft; state.verified = verified; state.gateway = gateway; state.problems = problems
     renderDraft(problems)
     say(problems.length ? '' : 'Draft loaded.', problems.length ? '' : 'ok')
     renderSteps()
-  } catch (e) { state.draft = null; $('#draft').innerHTML = ''; renderSteps(); say(e.message, 'err') }
+  } catch (e) { state.draft = null; state.problems = []; $('#draft').innerHTML = ''; renderSteps(); say(e.message, 'err') }
 }
 
 function renderDraft(problems = []) {
@@ -161,11 +161,11 @@ function renderDraft(problems = []) {
 function renderSteps() {
   const d = state.draft
   const pending = readJSON(PENDING, null)
-  const ready = d && state.safe && !state.busy
+  const ready = d && state.verified && !(state.problems ?? []).length && state.safe && !state.busy
   const amount = d ? d.amount : '…'
   $('#steps').innerHTML = `
     <li data-done="${['funded', 'posted', 'home'].includes(state.route)}">
-      <div><b>Fund the vault</b><span>Your Safe sends ${esc(amount)} ETH plus about 0.00002 ETH for gas. You approve it in Safe{Wallet}.</span></div>
+      <div><b>Fund the vault</b><span>Your Safe sends ${esc(amount)} ETH plus about 0.00002 ETH for gas. You approve it in Safe{Wallet}.${state.safe?.threshold > 1 ? ' Your Safe needs several signatures: keep using this browser until it executes, because the vault key waits here.' : ''}</span></div>
       ${state.safe ? `<button class="btn" id="fund" ${ready && !pending ? '' : 'disabled'}>Fund vault</button>` : `<a class="btn" href="${openInSafe}" target="_blank" rel="noopener">Open in Safe{Wallet}</a>`}
     </li>
     <li data-done="${['posted', 'home'].includes(state.route)}">
@@ -220,10 +220,20 @@ async function postBounty(p) {
     say('Posting the bounty from the vault…')
     const account = privateKeyToAccount(p.key)
     const wallet = createWalletClient({ chain: base, transport: http(RPC), account })
-    const hash = await sendVaultCreation({ walletClient: wallet, publicClient: pub, owner: p.owner, open: p.open, title: p.title, description: p.description, amount: parseEther(p.amount) })
+    let hash
+    try {
+      hash = await sendVaultCreation({ walletClient: wallet, publicClient: pub, owner: p.owner, open: p.open, title: p.title, description: p.description, amount: parseEther(p.amount) })
+    } catch (e) {
+      // Simulation failed: nothing was sent, the vault is still a plain address. Offer the refund.
+      throw new Error(`The bounty can't be posted (${e?.shortMessage ?? e.message}). Nothing was sent; use "Send ETH back to my Safe".`)
+    }
     const rc = await pub.waitForTransactionReceipt({ hash })
     const ev = parseEventLogs({ abi: poidhAbi, logs: rc.logs, eventName: 'BountyCreated' })[0]
-    if (rc.status !== 'success' || !ev) throw new Error('The vault transaction did not create a bounty. Your ETH is still in the vault: use "Send ETH back to my Safe".')
+    if (rc.status !== 'success' || !ev) {
+      say('The post transaction failed. Locking the vault to your Safe and returning the ETH…', 'err')
+      await recoverFailedPost(p)
+      return
+    }
     const rec = { bountyId: ev.args.id.toString(), vault: p.vault, title: p.title, open: p.open, createTx: hash, at: Date.now() }
     rememberBounty(p.owner, rec)
     localStorage.removeItem(PENDING) // the key is gone for good
@@ -234,20 +244,39 @@ async function postBounty(p) {
   finally { state.busy = false; renderSteps() }
 }
 
+async function recoverFailedPost(p) {
+  const account = privateKeyToAccount(p.key)
+  const wallet = createWalletClient({ chain: base, transport: http(RPC), account })
+  const bal = await pub.getBalance({ address: p.vault })
+  const fee = (await pub.estimateFeesPerGas()).maxFeePerGas * 400000n
+  const hash = await lockAndRefund({ walletClient: wallet, publicClient: pub, owner: p.owner, refund: bal > fee ? bal - fee : 0n })
+  await pub.waitForTransactionReceipt({ hash })
+  localStorage.removeItem(PENDING)
+  say(`The vault is locked to your Safe and ${formatEther(bal > fee ? bal - fee : 0n)} ETH went back to it.`, 'ok')
+  resumePending()
+}
+
 async function refundPending() {
   const p = readJSON(PENDING, null)
   if (!p) return
   try {
+    const code = ((await pub.getCode({ address: p.vault })) ?? '0x').toLowerCase()
+    if (code === delegationCode(BASE.safeL2)) {
+      // Delegated but maybe not set up: setup() locks it to the Safe first. If it is already set up,
+      // setup reverts in simulation and the vault is managed from "Your Safe's bounties" instead.
+      return await recoverFailedPost(p)
+    }
     const account = privateKeyToAccount(p.key)
     const wallet = createWalletClient({ chain: base, transport: http(RPC), account })
     const bal = await pub.getBalance({ address: p.vault })
-    const gasPrice = (await pub.estimateFeesPerGas()).maxFeePerGas
-    const fee = gasPrice * 21000n * 2n
-    if (bal <= fee) { localStorage.removeItem(PENDING); return say('The vault is empty. Cleared.', 'ok') }
-    const hash = await wallet.sendTransaction({ to: p.owner, value: bal - fee, gas: 21000n, maxFeePerGas: gasPrice * 2n, maxPriorityFeePerGas: 1000000n })
+    const fees = await pub.estimateFeesPerGas()
+    const gas = ((await pub.estimateGas({ account, to: p.owner, value: 1n })) * 15n) / 10n // a Safe's receive() needs more than 21,000
+    const cost = gas * fees.maxFeePerGas + 2000000000000n // + L1 data fee headroom
+    if (bal <= cost) { localStorage.removeItem(PENDING); return say('The vault holds too little ETH to return. Cleared.', 'ok') }
+    const hash = await wallet.sendTransaction({ to: p.owner, value: bal - cost, gas, maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas })
     await pub.waitForTransactionReceipt({ hash })
     localStorage.removeItem(PENDING)
-    say(`Sent ${formatEther(bal - fee)} ETH back to your Safe.`, 'ok'); resumePending(); renderSteps()
+    say(`Sent ${formatEther(bal - cost)} ETH back to your Safe.`, 'ok'); resumePending(); renderSteps()
   } catch (e) { say(e?.shortMessage ?? e.message, 'err') }
 }
 
@@ -307,7 +336,8 @@ async function renderBounty(r) {
     ${voting ? `<p class="meta">Voting on claim #${voting.claimId}: ${formatEther(voting.yes)} yes / ${formatEther(voting.no)} no, ends ${new Date(Number(voting.deadline) * 1000).toLocaleString()}</p>` : ''}
     <ul class="claims">${claims.length ? claims.map((c) => `
       <li>
-        <div><b>${esc(c.name)}</b><span>by ${short(c.issuer)} · claim #${c.id}</span></div>
+        <img class="thumb" data-claim-img="${c.id}" alt="" width="56" height="56" loading="lazy" />
+        <div class="claim-text"><b>${esc(c.name)}</b><span>${esc(String(c.description ?? '').slice(0, 140))}</span><span>by <a href="${scan('address', c.issuer)}" target="_blank" rel="noopener">${short(c.issuer)}</a> · claim #${c.id} · <a href="https://poidh.xyz/base/bounty/${fid}" target="_blank" rel="noopener">view on poidh</a></span></div>
         ${status === 'open' && !voting ? `<button class="btn small" data-act="${r.open ? 'vote' : 'accept'}" data-claim="${c.id}">${r.open ? 'Submit for vote' : 'Accept as winner'}</button>` : c.accepted ? '<span class="pill won">Winner</span>' : ''}
       </li>`).join('') : '<li class="empty">No claims yet.</li>'}</ul>
     <div class="row actions">
@@ -316,7 +346,20 @@ async function renderBounty(r) {
       ${status === 'open' && !voting ? `<button class="btn ghost" data-act="cancel">Cancel and refund</button>` : ''}
       ${status !== 'open' && (vaultBal > 0n || pending > 0n) ? `<button class="btn ghost" data-act="sweep">Return ${formatEther(vaultBal + pending)} ETH to my Safe</button>` : ''}
     </div>`
+  el.querySelectorAll('img[data-claim-img]').forEach((img) => loadClaimImage(img, BigInt(img.dataset.claimImg)))
   el.querySelectorAll('button[data-act]').forEach((btn) => btn.addEventListener('click', () => manage(btn.dataset.act, { r, id, vault, claimId: btn.dataset.claim ? BigInt(btn.dataset.claim) : null, vaultBal, pending })))
+}
+
+const ipfs = (u) => String(u).replace(/^ipfs:\/\//, 'https://gateway.pinata.cloud/ipfs/')
+async function loadClaimImage(img, claimId) {
+  try {
+    const uri = ipfs(await pub.readContract({ address: BASE.poidhNft, abi: [{ type: 'function', name: 'tokenURI', stateMutability: 'view', inputs: [{ type: 'uint256' }], outputs: [{ type: 'string' }] }], functionName: 'tokenURI', args: [claimId] }))
+    const res = await fetch(uri, { signal: AbortSignal.timeout(8000) })
+    const type = res.headers.get('content-type') ?? ''
+    if (type.startsWith('image/')) { img.src = uri; return }
+    const meta = await res.json()
+    if (meta?.image) img.src = ipfs(meta.image)
+  } catch { img.remove() }
 }
 
 async function manage(act, { r, id, vault, claimId, vaultBal, pending }) {

@@ -131,3 +131,7 @@ footer { max-width: 760px; margin: 0 auto; padding: 0 1.25rem 2.5rem; display: f
   .panel { padding: 1.2rem; }
 }
 @media (prefers-reduced-motion: reduce) { .token { transition: none; } }
+.claims li { justify-content: flex-start; }
+.claims li .claim-text { flex: 1; min-width: 0; }
+.claims li .claim-text span { overflow-wrap: anywhere; }
+.thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); background: var(--paper); flex: none; }

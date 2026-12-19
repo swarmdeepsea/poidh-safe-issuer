@@ -115,8 +115,27 @@ export async function sendVaultCreation({ walletClient, publicClient, owner, ope
   const authorization = await walletClient.signAuthorization({ contractAddress: chain.safeL2, executor: 'self' })
   const data = vaultSetupCalldata({ owner, open, title, description, amount, chain })
   const vault = walletClient.account.address
-  const est = gas ?? (await publicClient.estimateGas({ account: walletClient.account, to: vault, data, authorizationList: [authorization] }).catch(() => 600000n))
+  // Simulate first. A reverted type-4 tx still leaves the delegation in place with an
+  // un-setup Safe, so we never send one that the node says will fail.
+  const est = gas ?? (await publicClient.estimateGas({ account: walletClient.account, to: vault, data, authorizationList: [authorization] }))
   return walletClient.sendTransaction({ to: vault, data, authorizationList: [authorization], gas: (est * 13n) / 10n })
+}
+
+/**
+ * Recovery after a failed post: K is already delegated to SafeL2 but not set up, so anyone could
+ * call setup() and take it. K immediately runs setup itself (owner = the user's Safe), which locks
+ * the vault, and returns `refund` wei to the Safe in the same call.
+ */
+export async function lockAndRefund({ walletClient, publicClient, owner, refund, chain = BASE, gas }) {
+  const calls = refund > 0n ? [{ to: owner, value: refund, data: '0x' }] : []
+  const data = encodeFunctionData({
+    abi: safeAbi,
+    functionName: 'setup',
+    args: [[getAddress(owner)], 1n, calls.length ? chain.multiSendCallOnly : zeroAddress, calls.length ? encodeMultiSend(calls) : '0x', chain.fallbackHandler, zeroAddress, 0n, zeroAddress],
+  })
+  const vault = walletClient.account.address
+  const est = gas ?? (await publicClient.estimateGas({ account: walletClient.account, to: vault, data }))
+  return walletClient.sendTransaction({ to: vault, data, gas: (est * 13n) / 10n })
 }
 
 /** Gas reserve K needs for its single type-4 tx (generous; leftovers are swept back later). */

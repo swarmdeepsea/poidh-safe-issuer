@@ -47,7 +47,7 @@ No contracts were deployed for this project.
 
 <a id="proof"></a>
 
-**Base mainnet fork** (Hardhat, Prague hardfork, real PoidhV3 and Safe bytecode): `npm run test:fork`, [test/fork-e2e.mjs](test/fork-e2e.mjs). 11 checks:
+**Base mainnet fork** (Hardhat, Prague hardfork, real PoidhV3 and Safe bytecode): `npm run test:fork`, [test/fork-e2e.mjs](test/fork-e2e.mjs). 12 checks:
 
 ```
 PASS user Safe deployed
@@ -61,7 +61,10 @@ PASS cancel + refund to Safe
 PASS Safe joins open bounty directly (no vault needed)
 PASS vault submits claim for vote; Safe votes yes
 PASS vote resolved; NFT collected into Safe
+PASS failed post: delegation stays, recovery locks vault to Safe and refunds; stranger setup blocked
 ```
+
+Hardhat can't estimate gas for type-4 transactions, so the test passes a fixed gas limit. The app estimates on the real Base RPC instead (a vault post estimates at 416,919 gas there).
 
 **Draft loader**: `npm run test:draft` loads a real public draft, verifies it against its CID, and rejects a tampered gateway response.
 
@@ -69,7 +72,7 @@ PASS vote resolved; NFT collected into Safe
 
 ## Supported wallets
 
-- **Safe** (any version, any threshold) through the Safe Apps SDK inside Safe{Wallet}. A multi-signature Safe works too: the vault key waits in the browser until the funding transaction executes.
+- **Safe** (any version, any threshold) through the Safe Apps SDK inside Safe{Wallet}. A multi-signature Safe works too, as long as you keep using the same browser: the vault key waits in this browser's storage until the funding transaction executes. If co-signers execute it from elsewhere and you come back on another device, the ETH stays at the vault address until you reopen the original browser.
 - **EIP-7702 accounts** (for example MetaMask smart accounts) and plain EOAs don't need this app: they already send their own transaction and poidh.xyz works for them.
 
 ## Security assumptions
@@ -78,6 +81,7 @@ PASS vote resolved; NFT collected into Safe
 - **The vault key K** lives only in this browser, from "Fund vault" until the post transaction confirms, then the app removes it from `localStorage` and stops using it. During that window, anyone with access to this browser profile could move the funded ETH. After it, K's only remaining power would be signing a new 7702 delegation, which nobody can do because the key no longer exists. If the tab closes mid-flow, the app offers **Post it now** or **Send ETH back to my Safe** on reopen.
 - **Vault control:** the vault is a Safe with `owners = [yourSafe]`, `threshold = 1`. Its `execTransaction` accepts the `v = 1` signature only when called by your Safe (tested: a stranger gets GS025, your Safe's signer EOA too). `setup` can't run twice (GS200).
 - **Draft integrity:** draft bytes are checked against the CID before anything is funded.
+- **A failed post:** a reverted type-4 transaction still leaves the 7702 delegation in place, with a Safe that isn't set up yet, which anyone could claim. So the app simulates before sending and never sends a post the node says will fail. If one fails anyway, it immediately sends a recovery `setup` from the vault key that locks the vault to your Safe and returns the ETH in the same call (tested above).
 - **Gas reserve:** about 2× the expected gas for the post transaction stays in the vault; every management action sweeps it back to your Safe.
 
 ## Lifecycle walkthrough
