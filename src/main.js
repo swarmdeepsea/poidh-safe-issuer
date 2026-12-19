@@ -1,6 +1,6 @@
 import './style.css'
 import SafeAppsSDK from '@safe-global/safe-apps-sdk'
-import { createPublicClient, createWalletClient, encodeFunctionData, formatEther, getAddress, http, parseEther, parseEventLogs } from 'viem'
+import { createPublicClient, createWalletClient, encodeFunctionData, fallback, formatEther, getAddress, http, parseEther, parseEventLogs } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { base } from 'viem/chains'
 import {
@@ -9,7 +9,8 @@ import {
 import { loadDraft, parseDraftUrl } from './lib/draft.js'
 
 const RPC = 'https://mainnet.base.org'
-const pub = createPublicClient({ chain: base, transport: http(RPC) })
+// Reads fall back across public Base RPCs (mainnet.base.org rate-limits). The vault's own tx goes to RPC.
+const pub = createPublicClient({ chain: base, transport: fallback([http(RPC), http('https://base-rpc.publicnode.com'), http('https://base.llamarpc.com')]) })
 const APP_URL = 'https://swarmdeepsea.github.io/poidh-safe-issuer/'
 const REPO = 'https://github.com/swarmdeepsea/poidh-safe-issuer'
 const BOUNTY_1608 = 'https://poidh.xyz/base/bounty/1608'
@@ -161,14 +162,15 @@ function renderDraft(problems = []) {
 function renderSteps() {
   const d = state.draft
   const pending = readJSON(PENDING, null)
-  const ready = d && state.verified && !(state.problems ?? []).length && state.safe && !state.busy
+  const alreadyPosted = state.safe && state.cid && readJSON(vaultsKey(state.safe.address), []).some((r) => r.cid === state.cid || (!r.cid && r.title === state.draft?.title))
+  const ready = d && state.verified && !(state.problems ?? []).length && state.safe && !state.busy && !alreadyPosted
   const amount = d ? d.amount : '…'
   $('#steps').innerHTML = `
-    <li data-done="${['funded', 'posted', 'home'].includes(state.route)}">
+    <li data-done="${alreadyPosted || ['funded', 'posted', 'home'].includes(state.route)}">
       <div><b>Fund the vault</b><span>Your Safe sends ${esc(amount)} ETH plus about 0.00002 ETH for gas. You approve it in Safe{Wallet}.${state.safe?.threshold > 1 ? ' Your Safe needs several signatures: keep using this browser until it executes, because the vault key waits here.' : ''}</span></div>
-      ${state.safe ? `<button class="btn" id="fund" ${ready && !pending ? '' : 'disabled'}>Fund vault</button>` : `<a class="btn" href="${openInSafe}" target="_blank" rel="noopener">Open in Safe{Wallet}</a>`}
+      ${alreadyPosted ? '<span class="pill won">Posted</span>' : state.safe ? `<button class="btn" id="fund" ${ready && !pending ? '' : 'disabled'}>Fund vault</button>` : `<a class="btn" href="${openInSafe}" target="_blank" rel="noopener">Open in Safe{Wallet}</a>`}
     </li>
-    <li data-done="${['posted', 'home'].includes(state.route)}">
+    <li data-done="${alreadyPosted || ['posted', 'home'].includes(state.route)}">
       <div><b>Post the bounty</b><span>Starts by itself once the ETH arrives. No wallet popup: the vault signs its one transaction and the key is deleted.</span></div>
       ${pending ? `<button class="btn" id="post" ${state.busy ? 'disabled' : ''}>Post now</button>` : ''}
     </li>
@@ -234,7 +236,7 @@ async function postBounty(p) {
       await recoverFailedPost(p)
       return
     }
-    const rec = { bountyId: ev.args.id.toString(), vault: p.vault, title: p.title, open: p.open, createTx: hash, at: Date.now() }
+    const rec = { bountyId: ev.args.id.toString(), vault: p.vault, title: p.title, open: p.open, cid: p.cid, createTx: hash, at: Date.now() }
     rememberBounty(p.owner, rec)
     localStorage.removeItem(PENDING) // the key is gone for good
     setRoute('posted')
@@ -306,13 +308,14 @@ async function renderBounties() {
 
 async function renderBounty(r) {
   const id = BigInt(r.bountyId)
-  const [b, claims, vaultBal, pending] = await Promise.all([
+  const [b, rawClaims, vaultBal, pending] = await Promise.all([
     pub.readContract({ address: BASE.poidh, abi: poidhAbi, functionName: 'bounties', args: [id] }),
     pub.readContract({ address: BASE.poidh, abi: poidhAbi, functionName: 'getClaimsByBountyId', args: [id, 0n] }),
     pub.getBalance({ address: r.vault }),
     pub.readContract({ address: BASE.poidh, abi: poidhAbi, functionName: 'pendingWithdrawals', args: [r.vault] }),
   ])
   const [, issuer, name, , amount, claimer, , acceptedClaim] = b
+  const claims = rawClaims.filter((c) => c.issuer !== '0x0000000000000000000000000000000000000000') // the view pads its page with empty slots
   const vault = getAddress(issuer)
   const status = claimer === '0x0000000000000000000000000000000000000000' ? 'open' : getAddress(claimer) === vault ? 'cancelled' : 'won'
   let nftOwner = null

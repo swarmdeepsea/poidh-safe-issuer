@@ -68,7 +68,15 @@ Hardhat can't estimate gas for type-4 transactions, so the test passes a fixed g
 
 **Draft loader**: `npm run test:draft` loads a real public draft, verifies it against its CID, and rejects a tampered gateway response.
 
-**Base mainnet**: a full lifecycle from a real Safe is being run now; its transaction links will be listed here.
+**Base mainnet**, with a real Safe and a real bounty:
+
+| Step | Transaction |
+|---|---|
+| A new 1-of-1 Safe (v1.5.0) | [0x5A39…C58f](https://basescan.org/address/0x5A39696E15aFFF34660b9Ff0D046484b2f74C58f) |
+| The Safe funds the vault (one Safe transaction, from this app) | [0x20d774fe…ef2](https://basescan.org/tx/0x20d774fe1da1cd2565867af83cd70c8749ba89868ce9b6d858b5f9d045320ef2) |
+| The vault's type-4 transaction: 7702 delegation, Safe setup, `createSoloBounty` | [0x86970425…44cf](https://basescan.org/tx/0x86970425b6fbe2700c0619356955232d71acd3b64a07d30f0a5a80b81dfd44cf) |
+| The bounty: issuer = vault [0x0068…8487](https://basescan.org/address/0x006841736D46197c6F1fFFE46CDcD94e49D68487), owned only by the Safe | [poidh.xyz/base/bounty/1622](https://poidh.xyz/base/bounty/1622) (onchain id 636), draft [poidh.xyz/d/bafkreiet…](https://poidh.xyz/d/bafkreietewcogo7nd5a5eyelnwnmwffefdzqbvkuv5yqlo6ml5mzdkhcbm) |
+| Accept a claim + NFT into the Safe | waiting for the first claim (the draft gives outside claimers 2 hours) |
 
 ## Supported wallets
 
