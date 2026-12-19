@@ -10,7 +10,8 @@ import { loadDraft, parseDraftUrl } from './lib/draft.js'
 
 const RPC = 'https://mainnet.base.org'
 // Reads fall back across public Base RPCs (mainnet.base.org rate-limits). The vault's own tx goes to RPC.
-const pub = createPublicClient({ chain: base, transport: fallback([http(RPC), http('https://base-rpc.publicnode.com'), http('https://base.llamarpc.com')]) })
+const transport = fallback([http(RPC), http('https://base-rpc.publicnode.com'), http('https://base.llamarpc.com')])
+const pub = createPublicClient({ chain: base, transport })
 const APP_URL = 'https://swarmdeepsea.github.io/poidh-safe-issuer/'
 const REPO = 'https://github.com/swarmdeepsea/poidh-safe-issuer'
 const BOUNTY_1608 = 'https://poidh.xyz/base/bounty/1608'
@@ -95,7 +96,7 @@ document.querySelector('#app').innerHTML = `
         <li>This page, for the few seconds the vault key exists. If you close the tab before step 2, the key waits in this browser's storage so you can resume or send the ETH back.</li>
         <li>The draft text: it is checked against its IPFS hash before you fund anything.</li>
       </ul>
-      <p class="proof">Verified on a Base mainnet fork: 12 checks covering create, accept, NFT collection, cancel and refund, open-bounty voting, recovery from a failed post, and three attacks that fail. See <a href="${REPO}#proof" target="_blank" rel="noopener">the proof in the repo</a>.</p>
+      <p class="proof">Done on Base mainnet: a Safe-owned vault posted <a href="https://poidh.xyz/base/bounty/1622" target="_blank" rel="noopener">bounty #1622</a>, and the Safe accepted an outside claim and now holds NFT #5718 (<a href="https://basescan.org/tx/0x34eb8fde3fa7d214bff7f2fe355a53804ced62d50fd2da90b1d1a997bc821744" target="_blank" rel="noopener">accept tx</a>). Also 12 checks on a Base fork, including recovery from a failed post and three attacks that fail. <a href="${REPO}#proof" target="_blank" rel="noopener">All proof in the repo</a>.</p>
     </section>
   </main>
 
@@ -221,7 +222,7 @@ async function postBounty(p) {
   try {
     say('Posting the bounty from the vault…')
     const account = privateKeyToAccount(p.key)
-    const wallet = createWalletClient({ chain: base, transport: http(RPC), account })
+    const wallet = createWalletClient({ chain: base, transport, account })
     let hash
     try {
       hash = await sendVaultCreation({ walletClient: wallet, publicClient: pub, owner: p.owner, open: p.open, title: p.title, description: p.description, amount: parseEther(p.amount) })
@@ -248,7 +249,7 @@ async function postBounty(p) {
 
 async function recoverFailedPost(p) {
   const account = privateKeyToAccount(p.key)
-  const wallet = createWalletClient({ chain: base, transport: http(RPC), account })
+  const wallet = createWalletClient({ chain: base, transport, account })
   const bal = await pub.getBalance({ address: p.vault })
   const fee = (await pub.estimateFeesPerGas()).maxFeePerGas * 400000n
   const hash = await lockAndRefund({ walletClient: wallet, publicClient: pub, owner: p.owner, refund: bal > fee ? bal - fee : 0n })
@@ -269,7 +270,7 @@ async function refundPending() {
       return await recoverFailedPost(p)
     }
     const account = privateKeyToAccount(p.key)
-    const wallet = createWalletClient({ chain: base, transport: http(RPC), account })
+    const wallet = createWalletClient({ chain: base, transport, account })
     const bal = await pub.getBalance({ address: p.vault })
     const fees = await pub.estimateFeesPerGas()
     const gas = ((await pub.estimateGas({ account, to: p.owner, value: 1n })) * 15n) / 10n // a Safe's receive() needs more than 21,000
@@ -306,11 +307,22 @@ async function renderBounties() {
   for (const r of list) renderBounty(r).catch((e) => { $(`#b-${r.bountyId}`).innerHTML = `<p class="bad">${esc(e.message)}</p>` })
 }
 
+async function allClaims(id) {
+  const out = []
+  for (let offset = 0n; offset < 1000n; offset += 10n) {
+    const page = await pub.readContract({ address: BASE.poidh, abi: poidhAbi, functionName: 'getClaimsByBountyId', args: [id, offset] })
+    const real = page.filter((c) => c.issuer !== '0x0000000000000000000000000000000000000000')
+    out.push(...real)
+    if (real.length < 10) break
+  }
+  return out
+}
+
 async function renderBounty(r) {
   const id = BigInt(r.bountyId)
   const [b, rawClaims, vaultBal, pending] = await Promise.all([
     pub.readContract({ address: BASE.poidh, abi: poidhAbi, functionName: 'bounties', args: [id] }),
-    pub.readContract({ address: BASE.poidh, abi: poidhAbi, functionName: 'getClaimsByBountyId', args: [id, 0n] }),
+    allClaims(id),
     pub.getBalance({ address: r.vault }),
     pub.readContract({ address: BASE.poidh, abi: poidhAbi, functionName: 'pendingWithdrawals', args: [r.vault] }),
   ])

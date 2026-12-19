@@ -1,6 +1,6 @@
 # Safe Issuer for poidh
 
-**Your Safe can post poidh bounties, accept the winner and keep the winning NFT, on the unmodified poidh contracts.** Done end to end on Base mainnet: a Safe posted [bounty #1622](https://poidh.xyz/base/bounty/1622), accepted an outside claim, and holds NFT #5718 ([tx](https://basescan.org/tx/0x34eb8fde3fa7d214bff7f2fe355a53804ced62d50fd2da90b1d1a997bc821744)).
+**Your Safe can post poidh bounties, accept the winner and keep the winning NFT, on the unmodified poidh contracts.** Done end to end on Base mainnet: a Safe-owned EIP-7702 vault posted [bounty #1622](https://poidh.xyz/base/bounty/1622), the Safe accepted external claim #5718, and the Safe holds NFT #5718 ([tx](https://basescan.org/tx/0x34eb8fde3fa7d214bff7f2fe355a53804ced62d50fd2da90b1d1a997bc821744)).
 
 Live app: https://swarmdeepsea.github.io/poidh-safe-issuer/ (opens inside Safe{Wallet}: [Open on Base](https://app.safe.global/share/safe-app?appUrl=https%3A%2F%2Fswarmdeepsea.github.io%2Fpoidh-safe-issuer%2F&chain=base))
 Built for [poidh bounty #1608](https://poidh.xyz/base/bounty/1608).
