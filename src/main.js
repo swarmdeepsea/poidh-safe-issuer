@@ -167,7 +167,7 @@ function renderSteps() {
   const amount = d ? d.amount : '…'
   $('#steps').innerHTML = `
     <li data-done="${alreadyPosted || ['funded', 'posted', 'home'].includes(state.route)}">
-      <div><b>Fund the vault</b><span>Your Safe sends ${esc(amount)} ETH plus about 0.00002 ETH for gas. You approve it in Safe{Wallet}.${state.safe?.threshold > 1 ? ' Your Safe needs several signatures: keep using this browser until it executes, because the vault key waits here.' : ''}</span></div>
+      <div><b>Fund the vault</b><span>Your Safe sends ${esc(amount)} ETH plus about 0.00003 ETH for gas (leftovers come back). You approve it in Safe{Wallet}.${state.safe?.threshold > 1 ? ' Your Safe needs several signatures: keep using this browser until it executes, because the vault key waits here.' : ''}</span></div>
       ${alreadyPosted ? '<span class="pill won">Posted</span>' : state.safe ? `<button class="btn" id="fund" ${ready && !pending ? '' : 'disabled'}>Fund vault</button>` : `<a class="btn" href="${openInSafe}" target="_blank" rel="noopener">Open in Safe{Wallet}</a>`}
     </li>
     <li data-done="${alreadyPosted || ['posted', 'home'].includes(state.route)}">

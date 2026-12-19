@@ -138,11 +138,16 @@ export async function lockAndRefund({ walletClient, publicClient, owner, refund,
   return walletClient.sendTransaction({ to: vault, data, gas: (est * 13n) / 10n })
 }
 
-/** Gas reserve K needs for its single type-4 tx (generous; leftovers are swept back later). */
+/**
+ * Gas reserve K needs for its single type-4 tx: 2x the L2 execution cost of ~900k gas plus a flat
+ * 0.00001 ETH for Base's L1 data fee (ETHSkills gas: read it, don't guess; this covers a ~1 KB tx
+ * with wide headroom). Leftovers are swept back to the Safe by every management action.
+ */
+export const L1_FEE_HEADROOM = 10_000_000_000_000n
 export async function gasReserve(publicClient) {
   const fees = await publicClient.estimateFeesPerGas()
   const perGas = fees.maxFeePerGas ?? fees.gasPrice
-  return perGas * 900000n * 2n
+  return perGas * 900000n * 2n + L1_FEE_HEADROOM
 }
 
 /** Safe "pre-validated" signature: valid when msg.sender is the owner (Safe v1.4.1 checkNSignatures, v == 1). */
