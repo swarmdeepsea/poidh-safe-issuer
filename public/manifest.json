@@ -1,0 +1,5 @@
+{
+  "name": "Safe Issuer for poidh",
+  "description": "Post poidh bounties from your Safe: fund, accept the winner and keep the winning NFT. Unmodified poidh contracts, no new contracts.",
+  "iconPath": "icon.svg"
+}

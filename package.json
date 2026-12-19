@@ -1,0 +1,27 @@
+{
+  "name": "poidh-safe-issuer",
+  "version": "1.0.0",
+  "description": "Post poidh bounties from a Safe",
+  "main": "index.js",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "vite",
+    "build": "vite build",
+    "test:fork": "node test/fork-e2e.mjs",
+    "test:draft": "node test/draft.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@safe-global/safe-apps-sdk": "^9.1.0",
+    "viem": "^2.58.14"
+  },
+  "devDependencies": {
+    "vite": "^8.4.4"
+  },
+  "type": "module"
+}
