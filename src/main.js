@@ -353,15 +353,29 @@ async function renderBounty(r) {
   el.querySelectorAll('button[data-act]').forEach((btn) => btn.addEventListener('click', () => manage(btn.dataset.act, { r, id, vault, claimId: btn.dataset.claim ? BigInt(btn.dataset.claim) : null, vaultBal, pending })))
 }
 
-const ipfs = (u) => String(u).replace(/^ipfs:\/\//, 'https://gateway.pinata.cloud/ipfs/')
+// Claim images live on IPFS behind rate-limited gateways, so try a few in turn.
+const GW = ['https://gateway.pinata.cloud/ipfs/', 'https://w3s.link/ipfs/', 'https://ipfs.io/ipfs/']
+const cidOf = (u) => String(u).match(/(?:ipfs\/|ipfs:\/\/)([A-Za-z0-9]{46,})/)?.[1]
+const candidates = (u) => { const c = cidOf(u); return c ? [String(u).startsWith('ipfs://') ? null : String(u), ...GW.map((g) => g + c)].filter(Boolean) : [String(u)] }
+async function fetchFirst(u) {
+  for (const url of candidates(u)) {
+    try { const r = await fetch(url, { signal: AbortSignal.timeout(8000) }); if (r.ok) return { r, url } } catch {}
+  }
+  throw new Error('unreachable')
+}
+function setImg(img, u) {
+  const list = candidates(u); let i = 0
+  img.onerror = () => { i += 1; if (i < list.length) img.src = list[i]; else img.remove() }
+  img.src = list[0]
+}
 async function loadClaimImage(img, claimId) {
   try {
-    const uri = ipfs(await pub.readContract({ address: BASE.poidhNft, abi: [{ type: 'function', name: 'tokenURI', stateMutability: 'view', inputs: [{ type: 'uint256' }], outputs: [{ type: 'string' }] }], functionName: 'tokenURI', args: [claimId] }))
-    const res = await fetch(uri, { signal: AbortSignal.timeout(8000) })
-    const type = res.headers.get('content-type') ?? ''
-    if (type.startsWith('image/')) { img.src = uri; return }
-    const meta = await res.json()
-    if (meta?.image) img.src = ipfs(meta.image)
+    const uri = await pub.readContract({ address: BASE.poidhNft, abi: [{ type: 'function', name: 'tokenURI', stateMutability: 'view', inputs: [{ type: 'uint256' }], outputs: [{ type: 'string' }] }], functionName: 'tokenURI', args: [claimId] })
+    const { r } = await fetchFirst(uri)
+    const type = r.headers.get('content-type') ?? ''
+    if (type.startsWith('image/')) return setImg(img, uri)
+    const meta = await r.json()
+    if (meta?.image) setImg(img, meta.image)
   } catch { img.remove() }
 }
 

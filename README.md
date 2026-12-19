@@ -1,6 +1,6 @@
 # Safe Issuer for poidh
 
-**Your Safe can post poidh bounties, accept the winner and keep the winning NFT, on the unmodified poidh contracts.**
+**Your Safe can post poidh bounties, accept the winner and keep the winning NFT, on the unmodified poidh contracts.** Done end to end on Base mainnet: a Safe posted [bounty #1622](https://poidh.xyz/base/bounty/1622), accepted an outside claim, and holds NFT #5718 ([tx](https://basescan.org/tx/0x34eb8fde3fa7d214bff7f2fe355a53804ced62d50fd2da90b1d1a997bc821744)).
 
 Live app: https://swarmdeepsea.github.io/poidh-safe-issuer/ (opens inside Safe{Wallet}: [Open on Base](https://app.safe.global/share/safe-app?appUrl=https%3A%2F%2Fswarmdeepsea.github.io%2Fpoidh-safe-issuer%2F&chain=base))
 Built for [poidh bounty #1608](https://poidh.xyz/base/bounty/1608).
@@ -68,7 +68,9 @@ Hardhat can't estimate gas for type-4 transactions, so the test passes a fixed g
 
 **Draft loader**: `npm run test:draft` loads a real public draft, verifies it against its CID, and rejects a tampered gateway response.
 
-**Base mainnet**, with a real Safe and a real bounty:
+**Base mainnet**, the full lifecycle with a real Safe, a real bounty and a real outside claimant:
+
+![Safe Issuer after the winner was paid](docs/proof-1622.png)
 
 | Step | Transaction |
 |---|---|
@@ -76,7 +78,7 @@ Hardhat can't estimate gas for type-4 transactions, so the test passes a fixed g
 | The Safe funds the vault (one Safe transaction, from this app) | [0x20d774fe…ef2](https://basescan.org/tx/0x20d774fe1da1cd2565867af83cd70c8749ba89868ce9b6d858b5f9d045320ef2) |
 | The vault's type-4 transaction: 7702 delegation, Safe setup, `createSoloBounty` | [0x86970425…44cf](https://basescan.org/tx/0x86970425b6fbe2700c0619356955232d71acd3b64a07d30f0a5a80b81dfd44cf) |
 | The bounty: issuer = vault [0x0068…8487](https://basescan.org/address/0x006841736D46197c6F1fFFE46CDcD94e49D68487), owned only by the Safe | [poidh.xyz/base/bounty/1622](https://poidh.xyz/base/bounty/1622) (onchain id 636), draft [poidh.xyz/d/bafkreiet…](https://poidh.xyz/d/bafkreietewcogo7nd5a5eyelnwnmwffefdzqbvkuv5yqlo6ml5mzdkhcbm) |
-| Accept a claim + NFT into the Safe | waiting for the first claim (the draft gives outside claimers 2 hours) |
+| The Safe accepts claim #5718 (a real outside photo) in one Safe transaction: `acceptClaim` + NFT #5718 to the Safe + leftover vault ETH back | [0x34eb8fde…1744](https://basescan.org/tx/0x34eb8fde3fa7d214bff7f2fe355a53804ced62d50fd2da90b1d1a997bc821744). Result: claimer credited 0.000975 ETH, poidh fee 0.000025, NFT #5718 owned by the Safe, vault balance 0 |
 
 ## Supported wallets
 
