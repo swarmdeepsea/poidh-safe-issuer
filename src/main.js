@@ -315,7 +315,8 @@ async function allClaims(id) {
     out.push(...real)
     if (real.length < 10) break
   }
-  return out
+  // pages can overlap, so keep one entry per claim id, newest first
+  return [...new Map(out.map((c) => [String(c.id), c])).values()].sort((a, b) => Number(b.id - a.id))
 }
 
 async function renderBounty(r) {
