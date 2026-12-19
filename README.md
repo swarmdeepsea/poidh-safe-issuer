@@ -65,7 +65,7 @@ PASS vote resolved; NFT collected into Safe
 
 **Draft loader**: `npm run test:draft` loads a real public draft, verifies it against its CID, and rejects a tampered gateway response.
 
-**Base mainnet**: MAINNET_PROOF
+**Base mainnet**: a full lifecycle from a real Safe is being run now; its transaction links will be listed here.
 
 ## Supported wallets
 
